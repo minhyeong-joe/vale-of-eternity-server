@@ -2,19 +2,21 @@ const pendingDisconnects = new Map();
 
 const GRACE_PERIOD_MS = 60_000;
 
-export function scheduleDisconnect(userId, roomId, onExpire) {
+export function scheduleDisconnect(userId, roomId, socketId, onExpire) {
 	cancelDisconnect(userId); // clear stale timer if any
-	const timer = setTimeout(() => {
+	const entry = { roomId, socketId };
+	entry.timer = setTimeout(() => {
+		if (pendingDisconnects.get(userId) !== entry) return;
 		pendingDisconnects.delete(userId);
 		onExpire();
 	}, GRACE_PERIOD_MS);
-	pendingDisconnects.set(userId, { timer, roomId });
+	pendingDisconnects.set(userId, entry);
 }
 
-export function cancelDisconnect(userId) {
+export function cancelDisconnect(userId, roomId, socketId) {
 	const entry = pendingDisconnects.get(userId);
-	if (!entry) return null;
+	if (!entry || (roomId !== undefined && entry.roomId !== roomId) ||
+		(socketId !== undefined && entry.socketId !== socketId)) return;
 	clearTimeout(entry.timer);
 	pendingDisconnects.delete(userId);
-	return entry;
 }

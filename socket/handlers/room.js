@@ -8,21 +8,43 @@ import {
 	toRoomDetail,
 	togglePlayerReady,
 	getRoomBySocketId,
+	getRoomByUserId,
 } from "../store/rooms.js";
 import { LobbyEvents, RoomEvents, GameEvents } from "../contracts.js";
 import { getGame, deleteGame } from "../store/game.js";
+import { cancelDisconnect } from "../store/sessions.js";
+
+function reply(socket, acknowledge, event, payload) {
+	if (typeof acknowledge === "function") {
+		acknowledge({ ok: event !== RoomEvents.ERROR, ...payload });
+	} else {
+		socket.emit(event, payload);
+	}
+}
+
+function rejectExistingRoom(socket, acknowledge) {
+	const room = getRoomByUserId(socket.data.userId);
+	if (!room) return false;
+	reply(socket, acknowledge, RoomEvents.ERROR, {
+		code: "ALREADY_IN_ROOM",
+		message: "You already have a room. Return to it before joining another.",
+		roomId: room.id,
+	});
+	return true;
+}
 
 /**
  * @param {import("socket.io").Server} io
  * @param {import("socket.io").Socket} socket
  * @param {import("../contracts.js").RoomCreatePayload} payload
  */
-export function handleRoomCreate(io, socket, payload) {
-	const { name, pace, isPrivate, password, maxPlayers } = payload;
+export function handleRoomCreate(io, socket, payload, acknowledge) {
+	if (rejectExistingRoom(socket, acknowledge)) return;
+	const { name, pace, isPrivate, password, maxPlayers } = payload ?? {};
 	const { userId, username } = socket.data;
 
-	if (!name?.trim()) {
-		return socket.emit(RoomEvents.ERROR, {
+	if (typeof name !== "string" || !name.trim()) {
+		return reply(socket, acknowledge, RoomEvents.ERROR, {
 			code: "INVALID_PAYLOAD",
 			message: "name is required",
 		});
@@ -36,10 +58,11 @@ export function handleRoomCreate(io, socket, payload) {
 		maxPlayers,
 	});
 
+	if (!room) return;
 	socket.leave("lobby");
 	socket.join(room.id);
 
-	socket.emit(RoomEvents.JOINED, { roomDetail: toRoomDetail(room) });
+	reply(socket, acknowledge, RoomEvents.JOINED, { roomDetail: toRoomDetail(room) });
 	io.to("lobby").emit(LobbyEvents.ROOM_ADDED, toRoomInfo(room));
 
 	console.log(
@@ -52,31 +75,32 @@ export function handleRoomCreate(io, socket, payload) {
  * @param {import("socket.io").Socket} socket
  * @param {import("../contracts.js").RoomJoinPayload} payload
  */
-export function handleRoomJoin(io, socket, payload) {
-	const { roomId, password } = payload;
+export function handleRoomJoin(io, socket, payload, acknowledge) {
+	if (rejectExistingRoom(socket, acknowledge)) return;
+	const { roomId, password } = payload ?? {};
 	const { userId, username } = socket.data;
 
 	const room = getRoom(roomId);
 	if (!room) {
-		return socket.emit(RoomEvents.ERROR, {
+		return reply(socket, acknowledge, RoomEvents.ERROR, {
 			code: "ROOM_NOT_FOUND",
 			message: "Room not found",
 		});
 	}
 	if (room.status !== "waiting") {
-		return socket.emit(RoomEvents.ERROR, {
+		return reply(socket, acknowledge, RoomEvents.ERROR, {
 			code: "GAME_IN_PROGRESS",
 			message: "Game already started",
 		});
 	}
 	if (room.players.length >= room.maxPlayers) {
-		return socket.emit(RoomEvents.ERROR, {
+		return reply(socket, acknowledge, RoomEvents.ERROR, {
 			code: "ROOM_FULL",
 			message: "Room is full",
 		});
 	}
 	if (room.isPrivate && room.password !== (password ?? null)) {
-		return socket.emit(RoomEvents.ERROR, {
+		return reply(socket, acknowledge, RoomEvents.ERROR, {
 			code: "WRONG_PASSWORD",
 			message: "Incorrect password",
 		});
@@ -84,7 +108,7 @@ export function handleRoomJoin(io, socket, payload) {
 
 	const result = addPlayer(roomId, socket.id, userId, username);
 	if (!result) {
-		return socket.emit(RoomEvents.ERROR, {
+		return reply(socket, acknowledge, RoomEvents.ERROR, {
 			code: "JOIN_FAILED",
 			message: "Could not join room",
 		});
@@ -93,54 +117,53 @@ export function handleRoomJoin(io, socket, payload) {
 	socket.leave("lobby");
 	socket.join(roomId);
 
-	io.to(roomId).emit(RoomEvents.JOINED, { roomDetail: toRoomDetail(room) });
+	const joined = { roomDetail: toRoomDetail(room) };
+	socket.to(roomId).emit(RoomEvents.JOINED, joined);
+	reply(socket, acknowledge, RoomEvents.JOINED, joined);
 	io.to("lobby").emit(LobbyEvents.ROOM_UPDATED, toRoomInfo(room));
 
 	console.log(`[room] ${username} (${socket.id}) joined room: ${roomId}`);
 }
 
-/**
- * @param {import("socket.io").Server} io
- * @param {import("socket.io").Socket} socket
- * @param {import("../contracts.js").RoomLeavePayload} payload
- */
-export function handleRoomLeave(io, socket, payload) {
-	const { roomId } = payload;
+export function handleRoomLeave(io, socket, payload, acknowledge) {
+	const { roomId } = payload ?? {};
 	const { userId, username } = socket.data;
-
-	const { room, deleted } = removePlayer(roomId, socket.id);
-	if (!room) {
-		return socket.emit(RoomEvents.ERROR, {
-			code: "ROOM_NOT_FOUND",
-			message: "Room not found",
+	const currentRoom = getRoomBySocketId(socket.id);
+	if (!currentRoom || currentRoom.id !== roomId) {
+		return reply(socket, acknowledge, RoomEvents.ERROR, {
+			code: "NOT_IN_ROOM",
+			message: "This connection is not in the requested room",
 		});
 	}
 
 	socket.leave(roomId);
 	socket.join("lobby");
+	removeRoomMember(io, roomId, socket.id, userId, username);
+	reply(socket, acknowledge, RoomEvents.LEFT, { roomId });
+}
+
+export function removeRoomMember(io, roomId, socketId, userId, username) {
+	const { room, deleted } = removePlayer(roomId, socketId);
+	if (!room) return;
+	cancelDisconnect(userId, roomId, socketId);
 
 	if (deleted) {
-		deleteGame(roomId); // clean up any in-progress game state
-		socket.emit(RoomEvents.LEFT, { roomId });
+		deleteGame(roomId);
 		io.to("lobby").emit(LobbyEvents.ROOM_REMOVED, roomId);
-		console.log(`[room] Room ${roomId} removed (empty)`);
-	} else {
-		// End any in-progress game — player left permanently
-		const activeGame = getGame(roomId);
-		if (activeGame && activeGame.phase !== "finished") {
-			deleteGame(roomId);
-			room.status = "waiting";
-			io.to(roomId).emit(GameEvents.ENDED, { reason: "player_left", username });
-			console.log(`[game] Game in room ${roomId} ended — ${username} left`);
-		}
-		socket.emit(RoomEvents.LEFT, { roomId });
-		io.to(roomId).emit(RoomEvents.LEFT, {
-			roomId,
-			roomDetail: toRoomDetail(room),
-		});
-		io.to("lobby").emit(LobbyEvents.ROOM_UPDATED, toRoomInfo(room));
-		console.log(`[room] ${username} (userId: ${userId}) left room: ${roomId}`);
+		return;
 	}
+
+	const game = getGame(roomId);
+	if (game) {
+		deleteGame(roomId);
+		room.status = "waiting";
+		io.to(roomId).emit(GameEvents.ENDED, { reason: "player_left", username, roomId });
+	}
+	io.to(roomId).emit(RoomEvents.LEFT, {
+		roomId,
+		roomDetail: toRoomDetail(room),
+	});
+	io.to("lobby").emit(LobbyEvents.ROOM_UPDATED, toRoomInfo(room));
 }
 
 /**
@@ -159,7 +182,7 @@ export function handleRoomUpdate(io, socket, payload) {
 			message: "Room not found",
 		});
 	}
-	if (room.hostUserId !== userId) {
+	if (room.hostUserId !== userId || room.hostSocketId !== socket.id) {
 		return socket.emit(RoomEvents.ERROR, {
 			code: "NOT_HOST",
 			message: "Only the host can update room settings",
@@ -211,6 +234,7 @@ export function handleRoomReady(io, socket) {
 		});
 	}
 
+	if (room.status !== "waiting") return;
 	const success = togglePlayerReady(room.id, userId);
 	if (!success) {
 		return socket.emit(RoomEvents.ERROR, {
