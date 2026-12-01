@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import { handleCancelAction } from "./handlers/transactions.js";
 
 import {
 	handleRoomCreate,
@@ -105,6 +106,7 @@ export function registerSocketHandlers(io) {
 		socket.on(GameEvents.RESPOND, (payload) =>
 			handleRespond(io, socket, payload),
 		);
+		socket.on(GameEvents.CANCEL, (payload) => handleCancelAction(io, socket, payload));
 		socket.on(GameEvents.END_TURN, () => handleEndTurn(io, socket));
 
 		socket.on(RoomEvents.RESUME, (payload, acknowledge) => {

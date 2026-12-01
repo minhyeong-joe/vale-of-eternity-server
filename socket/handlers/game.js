@@ -1,3 +1,5 @@
+import { runTransaction } from "./transactions.js";
+import { getTransaction } from "../store/transactions.js";
 /**
  * Socket event handlers for all in-game actions.
  * Every handler validates state before mutating.
@@ -156,9 +158,9 @@ export function handleHuntPick(io, socket, payload) {
 
 // ─── game:sell ─────────────────────────────────────────────────────────────
 
-export function handleSell(io, socket, payload) {
+function executeSell(io, socket, payload, draft) {
 	const { userId } = socket.data;
-	const gs = getGameForSocket(socket);
+	const gs = draft;
 	if (!gs) return gameError(socket, "No active game");
 	if (gs.phase !== "action") return gameError(socket, "Not in action phase");
 	if (gs.players[gs.activePlayerIndex]?.userId !== userId)
@@ -255,9 +257,9 @@ export function handleTame(io, socket, payload) {
 
 // ─── game:summon ───────────────────────────────────────────────────────────
 
-export function handleSummon(io, socket, payload) {
+function executeSummon(io, socket, payload, draft) {
 	const { userId } = socket.data;
-	const gs = getGameForSocket(socket);
+	const gs = draft;
 	if (!gs) return gameError(socket, "No active game");
 	if (gs.phase !== "action") return gameError(socket, "Not in action phase");
 	if (gs.players[gs.activePlayerIndex]?.userId !== userId)
@@ -298,8 +300,7 @@ export function handleSummon(io, socket, payload) {
 		if (iIdx !== -1) {
 			const result = resolveEffect(gs, userId, cardId, iIdx, { payment });
 			if (!result.ok && !result.needsInteraction) {
-				// State is already committed (card summoned, stones paid) — sync client before erroring
-				broadcastDelta(io, gs);
+				// The transaction wrapper discards the failed draft.
 				return gameError(socket, result.error);
 			}
 		}
@@ -375,9 +376,9 @@ export function handleRemove(io, socket, payload) {
 
 // ─── game:activate ─────────────────────────────────────────────────────────
 
-export function handleActivate(io, socket, payload) {
+function executeActivate(io, socket, payload, draft) {
 	const { userId } = socket.data;
-	const gs = getGameForSocket(socket);
+	const gs = draft;
 	if (!gs) return gameError(socket, "No active game");
 	if (gs.phase !== "resolution")
 		return gameError(socket, "Not in resolution phase");
@@ -420,9 +421,9 @@ export function handleActivate(io, socket, payload) {
 
 // ─── game:respond ──────────────────────────────────────────────────────────
 
-export function handleRespond(io, socket, payload) {
+function executeRespond(io, socket, payload, draft) {
 	const { userId } = socket.data;
-	const gs = getGameForSocket(socket);
+	const gs = draft;
 	if (!gs) return gameError(socket, "No active game");
 	if (!gs.pendingInteraction)
 		return gameError(socket, "No pending interaction");
@@ -473,8 +474,10 @@ export function handleRespond(io, socket, payload) {
 		player.stones.blue = blue;
 		player.stones.purple = purple;
 		gs.pendingInteraction = null;
+		resumeGenieSequence(gs);
 		broadcastDelta(io, gs);
 		io.to(gs.roomId).emit(GameEvents.ACTION, respondAction);
+		emitInteractionIfPending(io, gs);
 		return;
 	}
 
@@ -513,18 +516,6 @@ export function handleRespond(io, socket, payload) {
 	);
 
 	if (!result.ok && !result.needsInteraction) {
-		if (gs.phase === "resolution") {
-			if (gs.pendingInteraction) {
-				broadcastDelta(io, gs);
-				return gameError(socket, result.error ?? "Response failed");
-			}
-			const effPlayer = getPlayer(gs, effectingPlayer.userId);
-			if (effPlayer && !effPlayer.activeEffectsUsed.includes(cardId)) {
-				effPlayer.activeEffectsUsed.push(cardId);
-			}
-			broadcastDelta(io, gs);
-			return;
-		}
 		return gameError(socket, result.error ?? "Response failed");
 	}
 
@@ -540,12 +531,15 @@ export function handleRespond(io, socket, payload) {
 		checkStoneOverflow(gs, effectingPlayer.userId);
 	}
 
-	// Resume Genie activation sequence if a sub-card's interaction just fully resolved
-	if (
-		!result.needsInteraction &&
-		!gs.pendingInteraction &&
-		gs.pendingGenieActivations
-	) {
+	if (!result.needsInteraction) resumeGenieSequence(gs);
+
+	broadcastDelta(io, gs);
+	io.to(gs.roomId).emit(GameEvents.ACTION, respondAction);
+	emitInteractionIfPending(io, gs);
+}
+
+function resumeGenieSequence(gs) {
+	if (!gs.pendingInteraction && gs.pendingGenieActivations) {
 		const { remainingCardIds, actingUserId, activatingCardId } =
 			gs.pendingGenieActivations;
 		gs.pendingGenieActivations = null;
@@ -575,9 +569,6 @@ export function handleRespond(io, socket, payload) {
 		}
 	}
 
-	broadcastDelta(io, gs);
-	io.to(gs.roomId).emit(GameEvents.ACTION, respondAction);
-	emitInteractionIfPending(io, gs);
 }
 
 function buildResponseContext(type, value, pCtx) {
@@ -704,5 +695,21 @@ function endRound(io, gs) {
 
 function getGameForSocket(socket) {
 	const room = getRoomBySocketId(socket.id);
-	return room?.status === "in-progress" ? getGame(room.id) : null;
+	return room?.status === "in-progress" && !getTransaction(room.id) ? getGame(room.id) : null;
+}
+
+export function handleSummon(io, socket, payload) {
+	return runTransaction(io, socket, payload, executeSummon, false);
+}
+
+export function handleSell(io, socket, payload) {
+	return runTransaction(io, socket, payload, executeSell, false);
+}
+
+export function handleActivate(io, socket, payload) {
+	return runTransaction(io, socket, payload, executeActivate, false);
+}
+
+export function handleRespond(io, socket, payload) {
+	return runTransaction(io, socket, payload, executeRespond, true);
 }

@@ -1008,14 +1008,3 @@ export const CardEffectRepo = {
 	},
 };
 
-/**
- * Cards whose instant summon is blocked if no target exists (playerDiscardCard).
- * Used for pre-summon feasibility checks.
- */
-export const SUMMON_BLOCK_CHECKS = {
-	20: { action: "playerDiscardCard", filter: { family: "dragon" } },
-	62: { action: "playerDiscardCard", filter: { family: "wind" } },
-	64: { action: "playerDiscardCard", filter: { family: "water" } },
-	66: { action: "playerDiscardCard", filter: { family: "earth" } },
-	67: { action: "playerDiscardCard", filter: { family: "fire" } },
-};
