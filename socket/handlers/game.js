@@ -434,6 +434,7 @@ function executeRespond(io, socket, payload, draft) {
 		type: interactionType,
 		cardId,
 		context: pCtx,
+		activationOwnerCardId = cardId,
 	} = gs.pendingInteraction;
 	const { value } = payload ?? {};
 
@@ -498,7 +499,7 @@ function executeRespond(io, socket, payload, draft) {
 	// During action phase, Genie may have activated a card's active effect and parked it
 	// in pendingGenieActivations; in that case we must look for "active", not "instant".
 	const isGenieSubActivation =
-		gs.pendingGenieActivations?.activatingCardId === cardId;
+		gs.pendingGenieActivations?.activatingCardId === activationOwnerCardId;
 	let eIdx = def.effects.findIndex((e) =>
 		isGenieSubActivation
 			? e.type === "active"
@@ -519,11 +520,16 @@ function executeRespond(io, socket, payload, draft) {
 		return gameError(socket, result.error ?? "Response failed");
 	}
 
-	// Mark active as used if resolution phase and fully done
+	// Preserve the activation owner through every choice of a copied effect.
+	if (result.needsInteraction && gs.pendingInteraction && activationOwnerCardId !== cardId) {
+		gs.pendingInteraction.activationOwnerCardId = activationOwnerCardId;
+	}
+
+	// Mark the activating card, not the card supplying a copied effect, as used.
 	if (!result.needsInteraction && gs.phase === "resolution") {
 		const effPlayer = getPlayer(gs, effectingPlayer.userId);
-		if (effPlayer && !effPlayer.activeEffectsUsed.includes(cardId)) {
-			effPlayer.activeEffectsUsed.push(cardId);
+		if (effPlayer && !effPlayer.activeEffectsUsed.includes(activationOwnerCardId)) {
+			effPlayer.activeEffectsUsed.push(activationOwnerCardId);
 		}
 	}
 
