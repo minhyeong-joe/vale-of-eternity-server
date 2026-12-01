@@ -56,5 +56,10 @@ export function handleGenieExalted(gs, player, response, resolveEffect) {
 	if (!player.activeEffectsUsed.includes(50)) {
 		player.activeEffectsUsed.push(50);
 	}
-	return resolveEffect(gs, player.userId, targetCardId, eIdx, null);
+	const result = resolveEffect(gs, player.userId, targetCardId, eIdx, null);
+	if (result.needsInteraction && gs.pendingInteraction) {
+		// The target supplies the effect; only Exalted consumes an activation.
+		gs.pendingInteraction.activationOwnerCardId = 50;
+	}
+	return result;
 }

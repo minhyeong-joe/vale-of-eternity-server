@@ -35,6 +35,65 @@ function prepareSale(game, stones) {
 	game.players[0].stones = stones;
 }
 
+test("Exalted copying Snail Maiden leaves Snail Maiden's own activation available", (t) => {
+	const f = setup(t, [], [50, 24]);
+	f.game.phase = "resolution";
+	f.game.players[0].stones = { red: 0, blue: 1, purple: 0 };
+	handleActivate(f.io, f.socket, { cardId: 50 });
+	f.respond(24);
+	f.respond(0); // Copied blue -> purple exchange.
+	assert.deepEqual(f.game.players[0].activeEffectsUsed, [50]);
+	assert.deepEqual(f.game.players[0].stones, { red: 0, blue: 0, purple: 1 });
+	handleActivate(f.io, f.socket, { cardId: 24 });
+	assert.equal(f.pending().cardId, 24);
+	f.respond(1); // Snail Maiden's own purple -> three blue exchange.
+	assert.deepEqual(f.game.players[0].activeEffectsUsed, [50, 24]);
+	assert.deepEqual(f.game.players[0].stones, { red: 0, blue: 3, purple: 0 });
+	assert.ok(!f.events.some((e) => e.event === GameEvents.ERROR));
+});
+
+test("Exalted copied discard effect does not consume the source card's activation", (t) => {
+	const f = setup(t, [9, 14], [50, 38]);
+	f.game.phase = "resolution";
+	f.game.players[0].stones = { red: 0, blue: 0, purple: 0 };
+	handleActivate(f.io, f.socket, { cardId: 50 });
+	f.respond(38);
+	f.respond(9);
+	assert.deepEqual(f.game.players[0].activeEffectsUsed, [50]);
+	handleActivate(f.io, f.socket, { cardId: 38 });
+	assert.equal(f.pending().cardId, 38);
+	f.respond(14);
+	assert.deepEqual(f.game.players[0].activeEffectsUsed, [50, 38]);
+	assert.deepEqual(f.game.players[0].hand, []);
+});
+
+test("cancelling Exalted's copied choice restores both activations", (t) => {
+	const f = setup(t, [], [50, 24]);
+	f.game.phase = "resolution";
+	const before = structuredClone(f.game);
+	handleActivate(f.io, f.socket, { cardId: 50 });
+	f.respond(24);
+	f.cancel();
+	assert.deepEqual(f.game, before);
+	assert.equal(getTransaction(f.room.id), undefined);
+});
+
+test("Genie can activate Exalted's copied Snail effect then Snail itself", (t) => {
+	const f = setup(t, [49], [50, 24]);
+	f.summon(49, { purple: 1 });
+	f.respond(50);
+	f.respond(24);
+	f.respond(0);
+	assert.equal(f.pending().type, "genieActivation");
+	assert.deepEqual(f.pending().context.options, [24]);
+	assert.deepEqual(getTransaction(f.room.id).draft.players[0].activeEffectsUsed, [50]);
+	f.respond(24);
+	f.respond(1);
+	assert.equal(getTransaction(f.room.id), undefined);
+	assert.deepEqual(f.game.players[0].activeEffectsUsed, [50, 24]);
+	assert.deepEqual(f.game.players[0].stones, { red: 0, blue: 3, purple: 0 });
+});
+
 test("overflow sale can cancel, restoring coins, card, marker and discard pile before summoning", (t) => {
 	const f = setup(t, [1]);
 	prepareSale(f.game, { red: 2, blue: 1, purple: 1 });
