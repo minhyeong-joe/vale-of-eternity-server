@@ -21,7 +21,7 @@ export const GameEvents = Object.freeze({
 	RESPOND: "game:respond",
 	/** client -> server | payload: none                   | End action or resolution turn */
 	END_TURN: "game:end-turn",
-	/** client -> server | payload: none                   | Request a fresh state snapshot (e.g. after page refresh) */
+	/** client -> server | payload: { roomId }             | Request a fresh snapshot for the account’s current room */
 	REQUEST_STATE: "game:request-state",
 
 	// ── Server → Client ──────────────────────────────────────────────────────
@@ -79,15 +79,17 @@ export const RoomEvents = Object.freeze({
 	ERROR: "room:error",
 	/** server -> client | payload: { userId, username } | Player lost connection; 60s grace period started */
 	PLAYER_RECONNECTING: "room:player-reconnecting",
-	/** server -> client (reconnecting socket only) | payload: RoomRestoredPayload | Grace-period reconnect succeeded; client should navigate back to room */
-	RESTORED: "room:restored",
+	/** client -> server | payload: { roomId } | Transfer this account’s place in the room to this connection */
+	RESUME: "room:resume",
+	MEMBERSHIP: "room:membership",
+	REPLACED: "room:replaced",
 });
 
 // ─── JSDoc type definitions (mirrors client-side TypeScript interfaces) ────
 
 /**
  * @typedef {'chill' | 'slow' | 'fast'} RoomPace
- * @typedef {'waiting' | 'in-progress' | 'finished'} RoomStatus
+ * @typedef {'waiting' | 'in-progress'} RoomStatus
  */
 
 /**

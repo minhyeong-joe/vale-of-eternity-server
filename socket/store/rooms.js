@@ -10,7 +10,7 @@ import { randomUUID } from "crypto";
  *   isPrivate:    boolean,
  *   password:     string | null,
  *   maxPlayers:   number,
- *   status:       'waiting' | 'in-progress' | 'finished',
+ *   status:       'waiting' | 'in-progress',
  *   players:      Array<{ socketId: string, userId: string, username: string, isConnected: boolean, isReady?: boolean }>,
  * }
  */
@@ -30,6 +30,7 @@ export function createRoom(
 	username,
 	{ name, pace, isPrivate, password, maxPlayers },
 ) {
+	if (getRoomByUserId(userId)) return null;
 	const id = randomUUID();
 	const room = {
 		id,
@@ -78,7 +79,7 @@ export function addPlayer(roomId, socketId, userId, username) {
 	if (!room) return null;
 	if (room.players.length >= room.maxPlayers) return null;
 	if (room.status !== "waiting") return null;
-	if (room.players.some((p) => p.userId === userId)) return null;
+	if (getRoomByUserId(userId)) return null;
 
 	room.players.push({
 		socketId,
@@ -99,7 +100,9 @@ export function addPlayer(roomId, socketId, userId, username) {
  */
 export function removePlayer(roomId, socketId) {
 	const room = rooms.get(roomId);
-	if (!room) return { room: null, deleted: false };
+	if (!room?.players.some((player) => player.socketId === socketId)) {
+		return { room: null, deleted: false };
+	}
 
 	room.players = room.players.filter((p) => p.socketId !== socketId);
 
