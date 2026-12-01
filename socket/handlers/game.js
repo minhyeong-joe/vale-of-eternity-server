@@ -93,7 +93,6 @@ export function handleGameStart(io, socket) {
 	if (room.players.some((p) => !p.isReady))
 		return gameError(socket, "Not all players are ready");
 
-	delete room.lastGameResult;
 	room.status = "in-progress";
 	room.players.forEach((p) => {
 		if (p.userId !== room.hostUserId) {
@@ -682,11 +681,11 @@ function endRound(io, gs) {
 		gs.phase = "finished";
 		const room = getRoom(gs.roomId);
 		if (room) {
-			// Keep the final standings available while the room waits for the next game.
-			room.lastGameResult = toClientState(gs, null);
 			room.status = "waiting";
 		}
 		deleteGame(gs.roomId);
+		// Deliver final standings once to current players. Waiting-room state
+		// requests must not replay this completed game after a join or reconnect.
 		broadcastState(io, gs);
 		if (room) {
 			io.to(room.id).emit(RoomEvents.UPDATED, { roomDetail: toRoomDetail(room) });

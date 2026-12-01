@@ -134,8 +134,6 @@ export function registerSocketHandlers(io) {
 			const game = getGame(room.id);
 			if (game) {
 				socket.emit(GameEvents.STATE, toClientState(game, userId));
-			} else if (room.lastGameResult?.players.some((player) => player.userId === userId)) {
-				socket.emit(GameEvents.STATE, room.lastGameResult);
 			}
 		});
 
