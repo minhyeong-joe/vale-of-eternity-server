@@ -62,7 +62,6 @@ const HASH_SALT = 10;
 const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*\d).{8,}$/;
 
 export async function signUp(req, res) {
-	console.log("[userController] signUp called with body:", req.body);
 	const { username, email, password } = req.body;
 	try {
 		if (!PASSWORD_REGEX.test(password)) {
