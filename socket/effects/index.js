@@ -7,7 +7,7 @@
  * Callers are responsible for broadcasting state after mutations.
  */
 
-import { CardEffectRepo, SUMMON_BLOCK_CHECKS } from "./repo.js";
+import { CardEffectRepo } from "./repo.js";
 import { CardData } from "./cardData.js";
 import {
 	getPlayer,
@@ -32,7 +32,9 @@ import {
 } from "../store/game.js";
 import { handleGenie } from "./custom/genie.js";
 import { handleGenieExalted } from "./custom/genieExalted.js";
-import { handleScorch, isInstantFeasible } from "./custom/scorch.js";
+import { handleScorch } from "./custom/scorch.js";
+import { summonInstantFeasible, freeSummonDiscardOptions } from "./feasibility.js";
+export { checkSummonFeasibility } from "./feasibility.js";
 import { handleHydra } from "./custom/hydra.js";
 
 // ─── Main entry point ─────────────────────────────────────────────────────
@@ -436,10 +438,11 @@ function executeStep(gs, player, sourceCardId, step, context, effectType) {
 			// For Dragon Egg (63): discard self (but self is already in area after instant), summon dragon
 			if (sourceCardId === 63) {
 				// Dragon Egg: discard self from area, summon a dragon card from hand for free
+				const afterEgg = { ...player, area: player.area.filter((id) => id !== sourceCardId) };
 				const dragons = player.hand.filter(
 					(id) =>
 						CardData[id]?.family === "dragon" &&
-						summonInstantFeasible(gs, player, id),
+						summonInstantFeasible(gs, afterEgg, id),
 				);
 				if (dragons.length === 0) {
 					if (effectType !== "instant")
@@ -464,6 +467,7 @@ function executeStep(gs, player, sourceCardId, step, context, effectType) {
 						const chosen = context?.value ?? context?.cardId;
 						if (!chosen || !player.hand.includes(chosen))
 							return { ok: false, error: "Invalid card" };
+						if (!dragons.includes(chosen)) return { ok: false, error: "Invalid dragon summon" };
 						// Discard Dragon Egg from area
 						discardFromArea(gs, player, sourceCardId);
 						// Summon the chosen dragon for free (zero payment)
@@ -498,7 +502,8 @@ function executeStep(gs, player, sourceCardId, step, context, effectType) {
 			if (context?.phase === "pickSummon") {
 				// Step 2: summon the chosen card
 				const summonCardId = context.value;
-				if (!summonCardId || !player.hand.includes(summonCardId)) {
+				if (!summonCardId || !player.hand.includes(summonCardId) ||
+					!summonInstantFeasible(gs, player, summonCardId)) {
 					return { ok: false, error: "Invalid summon card" };
 				}
 				const idx = player.hand.indexOf(summonCardId);
@@ -528,7 +533,7 @@ function executeStep(gs, player, sourceCardId, step, context, effectType) {
 			if (context?.value !== undefined) {
 				// Step 1 response: discard the chosen card, then ask which card to summon
 				const discardCardId = context.value;
-				if (!player.hand.includes(discardCardId)) {
+				if (!freeSummonDiscardOptions(gs, player).includes(discardCardId)) {
 					return { ok: false, error: "Invalid discard card" };
 				}
 				discardFromHand(gs, player, discardCardId);
@@ -555,16 +560,17 @@ function executeStep(gs, player, sourceCardId, step, context, effectType) {
 			}
 
 			// Step 0: ask which card to discard
-			if (player.hand.length < 2) {
+			const discardOptions = freeSummonDiscardOptions(gs, player);
+			if (discardOptions.length === 0) {
 				if (effectType !== "instant")
 					return {
 						ok: true,
 						skipped: true,
-						message: "Need at least 2 cards in hand to discard and summon",
+						message: "No discard choice leaves a valid card to summon",
 					};
 				return {
 					ok: false,
-					error: "Need at least 2 cards in hand to discard and summon",
+					error: "No discard choice leaves a valid card to summon",
 				};
 			}
 			gs.pendingInteraction = {
@@ -573,7 +579,7 @@ function executeStep(gs, player, sourceCardId, step, context, effectType) {
 				cardId: sourceCardId,
 				context: {
 					prompt: "Discard a card from your hand, then summon another for free",
-					options: [...player.hand],
+					options: discardOptions,
 				},
 			};
 			return { ok: true, needsInteraction: true };
@@ -972,82 +978,7 @@ export function fireOnTameTriggers(gs, player, tamedCardId) {
 	}
 }
 
-// ─── Pre-summon feasibility check ────────────────────────────────────────
-
-/**
- * For free-summon effects (YFS, Dragon Egg): checks whether a card is a valid pick.
- * Cards with no instant are always valid. Cards with instants are valid only if the instant
- * is feasible in the post-summon state (card removed from hand).
- */
-function summonInstantFeasible(gs, player, id) {
-	const def = CardEffectRepo[id];
-	const inst = def?.effects.find((e) => e.type === "instant");
-	if (!inst) return true;
-	const postSummonPlayer = {
-		...player,
-		hand: player.hand.filter((hid) => hid !== id),
-	};
-	if (id === 68) {
-		// Scorch: needs at least one OTHER card in area with a feasible instant
-		return player.area.some((aid) => {
-			const aDef = CardEffectRepo[aid];
-			if (!aDef || !aDef.effects.some((e) => e.type === "instant"))
-				return false;
-			return isInstantFeasible(gs, postSummonPlayer, aid);
-		});
-	}
-	return isInstantFeasible(gs, postSummonPlayer, id);
-}
-
-/**
- * Check if a summon action is feasible (instant effect can resolve).
- * Used to block Ember etc. when no valid target exists.
- *
- * @param {object} gs
- * @param {object} player
- * @param {number} cardId
- * @returns {{ ok: boolean, error?: string }}
- */
-export function checkSummonFeasibility(gs, player, cardId) {
-	// Scorch (68): needs at least one card in area with a currently-feasible instant effect.
-	// Use the post-summon hand (Scorch removed) so hand-size checks match what handleScorch sees.
-	if (cardId === 68) {
-		const postSummonPlayer = {
-			...player,
-			hand: player.hand.filter((id) => id !== 68),
-		};
-		const hasFeasible = player.area.some((id) => {
-			if (id === 68) return false;
-			const def = CardEffectRepo[id];
-			if (!def || !def.effects.some((e) => e.type === "instant")) return false;
-			return isInstantFeasible(gs, postSummonPlayer, id);
-		});
-		if (!hasFeasible) {
-			return {
-				ok: false,
-				error: "Cannot summon: no card in area has a usable instant effect",
-			};
-		}
-		return { ok: true };
-	}
-
-	const blockCheck = SUMMON_BLOCK_CHECKS[cardId];
-	if (!blockCheck) return { ok: true };
-
-	const family = blockCheck.filter?.family;
-	const includesSelf = blockCheck.action === "playerDiscardCard";
-	const hasTarget = gs.players.some((p) => {
-		if (!includesSelf && p.userId === player.userId) return false;
-		return p.area.some((id) => !family || CardData[id]?.family === family);
-	});
-	if (!hasTarget) {
-		return {
-			ok: false,
-			error: `Cannot summon: no ${includesSelf ? "player has" : "opponent has"} a summoned ${family} card`,
-		};
-	}
-	return { ok: true };
-}
+// ─── Active effect availability ─────────────────────────────────────────
 
 /**
  * Get which cards in an area have an unresolved active effect for this round.

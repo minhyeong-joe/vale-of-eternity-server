@@ -3,49 +3,8 @@
  * Only shows cards whose instant effect currently has a valid target.
  */
 
-import { CardEffectRepo, SUMMON_BLOCK_CHECKS } from "../repo.js";
-import { CardData } from "../cardData.js";
-
-/**
- * Check whether a card's instant effect is currently executable.
- * Covers three constraint types:
- *   1. playerDiscardCard — opponent must have a card of the required family in their area
- *   2. discardFromHand     — player must have ≥1 card in hand
- *   3. discardSelfSummonFree — player must have ≥2 cards in hand (YFS) or ≥1 dragon in hand (Dragon Egg)
- */
-export function isInstantFeasible(gs, player, cardId) {
-	// playerDiscardCard check
-	const check = SUMMON_BLOCK_CHECKS[cardId];
-	if (check) {
-		const fam = check.filter?.family;
-		const includesSelf = check.action === "playerDiscardCard";
-		if (
-			!gs.players.some((p) => {
-				if (!includesSelf && p.userId === player.userId) return false;
-				return p.area.some((id) => !fam || CardData[id]?.family === fam);
-			})
-		)
-			return false;
-	}
-
-	// Hand requirement check
-	const def = CardEffectRepo[cardId];
-	const inst = def?.effects.find((e) => e.type === "instant");
-	if (inst) {
-		for (const step of inst.steps) {
-			if (step.action === "discardFromHand" && player.hand.length === 0)
-				return false;
-			if (step.action === "discardSelfSummonFree") {
-				if (cardId === 63) {
-					if (!player.hand.some((id) => CardData[id]?.family === "dragon"))
-						return false;
-				} else if (player.hand.length < 2) return false;
-			}
-		}
-	}
-
-	return true;
-}
+import { CardEffectRepo } from "../repo.js";
+import { isInstantFeasible } from "../feasibility.js";
 
 function buildFeasibleOptions(gs, player) {
 	return player.area

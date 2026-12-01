@@ -5,6 +5,7 @@
  */
 
 import { CardData } from "../effects/cardData.js";
+import { summonInstantFeasible } from "../effects/feasibility.js";
 
 /** @type {Map<string, object>} roomId → GameState */
 const games = new Map();
@@ -696,6 +697,9 @@ export function toClientState(gs, forUserId) {
 				area: [...p.area],
 				discard: [...p.discard],
 				hand: isSelf ? [...p.hand] : [],
+				blockedSummonCardIds: isSelf
+					? p.hand.filter((id) => !summonInstantFeasible(gs, p, id))
+					: [],
 				handCount: isSelf ? p.hand.length : p.hand.length,
 				activeEffectsUsed: [...(p.activeEffectsUsed || [])],
 				stoneValueBonus: p.stoneValueBonus
