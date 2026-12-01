@@ -388,6 +388,7 @@ function executeStep(gs, player, sourceCardId, step, context, effectType) {
 				"card",
 				{
 					prompt: "Choose a card from discard pile",
+					source: "discardPile",
 					options: matches,
 					filter,
 				},

@@ -19,6 +19,7 @@ export const GameEvents = Object.freeze({
 	ACTIVATE: "game:activate",
 	/** client -> server | payload: { type, value }        | Answer pending interaction */
 	RESPOND: "game:respond",
+	CANCEL: "game:cancel",
 	/** client -> server | payload: none                   | End action or resolution turn */
 	END_TURN: "game:end-turn",
 	/** client -> server | payload: { roomId }             | Request a fresh snapshot for the account’s current room */

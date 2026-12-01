@@ -81,6 +81,7 @@ test("invalid summons are rejected before payment or any other mutation; UI gets
 		assert.deepEqual(toClientState(gs, "summoner").players[0].blockedSummonCardIds, [63, 14, 64]);
 		assert.deepEqual(toClientState(gs, "someone-else").players[0].blockedSummonCardIds, []);
 		const io = { to: () => ({ emit() {} }) };
+		player.stones = { red: 0, blue: 0, purple: 0 };
 		handleSummon(io, socket, { cardId: 9, payment: { red: 0, blue: 0, purple: 0 } });
 		assert.ok(player.area.includes(9));
 		assert.ok(!player.hand.includes(9));

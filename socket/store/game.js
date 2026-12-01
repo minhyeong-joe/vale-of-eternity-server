@@ -6,6 +6,7 @@
 
 import { CardData } from "../effects/cardData.js";
 import { summonInstantFeasible } from "../effects/feasibility.js";
+import { getTransaction, clearTransaction, transactionView, markHiddenInformationRevealed } from "./transactions.js";
 
 /** @type {Map<string, object>} roomId → GameState */
 const games = new Map();
@@ -128,6 +129,7 @@ export function getGame(roomId) {
 
 /** @param {string} roomId */
 export function deleteGame(roomId) {
+	clearTransaction(roomId);
 	games.delete(roomId);
 }
 
@@ -137,6 +139,8 @@ export function updateGamePlayerSocketId(roomId, userId, newSocketId) {
 	const player = gs.players.find((p) => p.userId === userId);
 	if (!player) return false;
 	player.socketId = newSocketId;
+	const draftPlayer = getTransaction(roomId)?.draft.players.find((p) => p.userId === userId);
+	if (draftPlayer) draftPlayer.socketId = newSocketId;
 	return true;
 }
 
@@ -377,6 +381,7 @@ export function drawCards(gs, player, count) {
 		ensureDeck(gs);
 		if (gs.drawDeck.length === 0) break;
 		const cardId = gs.drawDeck.shift();
+		markHiddenInformationRevealed(gs);
 		player.hand.push(cardId);
 	}
 }
@@ -665,6 +670,7 @@ export function checkEndGame(gs) {
  * Opponent hands are hidden (handCount only).
  */
 export function toClientState(gs, forUserId) {
+	gs = transactionView(gs, forUserId);
 	const { CardData: _cd, ...rest } = gs; // strip any accidental CardData ref
 	return {
 		roomId: gs.roomId,
@@ -683,6 +689,8 @@ export function toClientState(gs, forUserId) {
 					type: gs.pendingInteraction.type,
 					forUserId: gs.pendingInteraction.forUserId,
 					cardId: gs.pendingInteraction.cardId,
+					interactionId: gs.pendingInteraction.interactionId,
+					canCancel: gs.pendingInteraction.canCancel ?? false,
 					context: gs.pendingInteraction.context,
 				}
 			: null,
