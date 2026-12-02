@@ -669,11 +669,12 @@ export function checkEndGame(gs) {
  * Build a personalized state object for the given userId.
  * Opponent hands are hidden (handCount only).
  */
-export function toClientState(gs, forUserId) {
-	gs = transactionView(gs, forUserId);
+export function toClientState(gs, forUserId, { spectator = false } = {}) {
+	if (!spectator) gs = transactionView(gs, forUserId);
 	const { CardData: _cd, ...rest } = gs; // strip any accidental CardData ref
 	return {
 		roomId: gs.roomId,
+		...(spectator ? { viewedPlayerId: forUserId } : {}),
 		round: gs.round,
 		phase: gs.phase,
 		firstPlayerIndex: gs.firstPlayerIndex,
@@ -684,7 +685,7 @@ export function toClientState(gs, forUserId) {
 		discardPileCount: gs.discardPile.length,
 		boardZones: gs.boardZones,
 		boardMarkers: gs.boardMarkers,
-		pendingInteraction: gs.pendingInteraction
+		pendingInteraction: !spectator && gs.pendingInteraction
 			? {
 					type: gs.pendingInteraction.type,
 					forUserId: gs.pendingInteraction.forUserId,
@@ -705,7 +706,7 @@ export function toClientState(gs, forUserId) {
 				area: [...p.area],
 				discard: [...p.discard],
 				hand: isSelf ? [...p.hand] : [],
-				blockedSummonCardIds: isSelf
+				blockedSummonCardIds: isSelf && !spectator
 					? p.hand.filter((id) => !summonInstantFeasible(gs, p, id))
 					: [],
 				handCount: isSelf ? p.hand.length : p.hand.length,

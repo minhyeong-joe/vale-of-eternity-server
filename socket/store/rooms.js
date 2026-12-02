@@ -28,7 +28,7 @@ export function createRoom(
 	hostSocketId,
 	userId,
 	username,
-	{ name, pace, isPrivate, password, maxPlayers },
+	{ name, pace, isPrivate, password, maxPlayers, allowSpectators },
 ) {
 	if (getRoomByUserId(userId)) return null;
 	const id = randomUUID();
@@ -43,6 +43,8 @@ export function createRoom(
 		password: password ?? null,
 		maxPlayers: Math.min(Math.max(Number(maxPlayers) || 4, 2), 4),
 		status: "waiting",
+		allowSpectators: allowSpectators === true,
+		spectators: [],
 		players: [
 			{
 				socketId: hostSocketId,
@@ -65,6 +67,17 @@ export function getRoom(roomId) {
 /** @returns {object[]} */
 export function getAllRooms() {
 	return [...rooms.values()];
+}
+
+export function roomMembers(room) {
+	return [...room.players, ...room.spectators];
+}
+
+export function addSpectator(roomId, socketId, userId, username) {
+	const room = rooms.get(roomId);
+	if (!room?.allowSpectators || getRoomByUserId(userId)) return null;
+	room.spectators.push({ socketId, userId, username, isConnected: true });
+	return { room };
 }
 
 /**
@@ -92,34 +105,37 @@ export function addPlayer(roomId, socketId, userId, username) {
 }
 
 /**
- * Removes a player from their room. Deletes the room if it becomes empty.
- * Promotes the next player to host if the host left.
+ * Removes a member and closes the room if it becomes empty.
+ * If the host left, prioritize a seated player as the successor.
  * @param {string} roomId
  * @param {string} socketId
  * @returns {{ room: object, deleted: boolean }}
  */
 export function removePlayer(roomId, socketId) {
 	const room = rooms.get(roomId);
-	if (!room?.players.some((player) => player.socketId === socketId)) {
+	if (!room || !roomMembers(room).some((member) => member.socketId === socketId)) {
 		return { room: null, deleted: false };
 	}
 
+	const wasPlayer = room.players.some((player) => player.socketId === socketId);
 	room.players = room.players.filter((p) => p.socketId !== socketId);
+	room.spectators = room.spectators.filter((p) => p.socketId !== socketId);
 
-	if (room.players.length === 0) {
+	if (roomMembers(room).length === 0) {
 		rooms.delete(roomId);
 		return { room, deleted: true };
 	}
 
 	// Promote first remaining player to host if host left
 	if (room.hostSocketId === socketId) {
-		room.hostSocketId = room.players[0].socketId;
-		room.hostUserId = room.players[0].userId;
-		room.hostUsername = room.players[0].username;
-		room.players[0].isReady = true;
+		const successor = room.players[0] ?? room.spectators[0];
+		room.hostSocketId = successor.socketId;
+		room.hostUserId = successor.userId;
+		room.hostUsername = successor.username;
+		if (room.players.includes(successor)) successor.isReady = true;
 	}
 
-	return { room, deleted: false };
+	return { room, deleted: false, wasPlayer };
 }
 
 /**
@@ -131,11 +147,12 @@ export function removePlayer(roomId, socketId) {
  */
 export function updateRoom(
 	roomId,
-	{ name, pace, isPrivate, maxPlayers, password },
+	{ name, pace, isPrivate, maxPlayers, password, allowSpectators },
 ) {
 	const room = rooms.get(roomId);
 	if (!room) return null;
 
+	if (typeof allowSpectators === "boolean") room.allowSpectators = allowSpectators;
 	if (name !== undefined) room.name = name;
 	if (pace !== undefined) room.pace = pace;
 	if (isPrivate !== undefined) room.isPrivate = isPrivate;
@@ -148,7 +165,7 @@ export function updateRoom(
 /** @param {string} socketId */
 export function getRoomBySocketId(socketId) {
 	for (const room of rooms.values()) {
-		if (room.players.some((p) => p.socketId === socketId)) return room;
+		if (roomMembers(room).some((p) => p.socketId === socketId)) return room;
 	}
 	return null;
 }
@@ -168,6 +185,8 @@ export function toRoomInfo(room) {
 		isPrivate: room.isPrivate,
 		maxPlayers: room.maxPlayers,
 		currentPlayers: room.players.length,
+		allowSpectators: room.allowSpectators,
+		currentSpectators: room.spectators.length,
 		status: room.status,
 	};
 }
@@ -181,6 +200,7 @@ export function toRoomDetail(room) {
 	return {
 		...toRoomInfo(room),
 		password: room.password ?? "",
+		spectators: room.spectators.map(({ userId, username }) => ({ userId, username })),
 		players: room.players.map(({ userId, username, isConnected, isReady }) => ({
 			userId,
 			username,
@@ -197,7 +217,7 @@ export function toRoomDetail(room) {
  */
 export function getRoomByUserId(userId) {
 	for (const room of rooms.values()) {
-		if (room.players.some((p) => p.userId === userId)) return room;
+		if (roomMembers(room).some((p) => p.userId === userId)) return room;
 	}
 	return null;
 }
@@ -214,7 +234,7 @@ export function getRoomByUserId(userId) {
 export function updatePlayerSocketId(roomId, userId, newSocketId) {
 	const room = rooms.get(roomId);
 	if (!room) return false;
-	const player = room.players.find((p) => p.userId === userId);
+	const player = roomMembers(room).find((p) => p.userId === userId);
 	if (!player) return false;
 	player.socketId = newSocketId;
 	player.isConnected = true;
@@ -233,7 +253,7 @@ export function updatePlayerSocketId(roomId, userId, newSocketId) {
 export function setPlayerConnected(roomId, userId, isConnected) {
 	const room = rooms.get(roomId);
 	if (!room) return false;
-	const player = room.players.find((p) => p.userId === userId);
+	const player = roomMembers(room).find((p) => p.userId === userId);
 	if (!player) return false;
 	player.isConnected = isConnected;
 	return true;

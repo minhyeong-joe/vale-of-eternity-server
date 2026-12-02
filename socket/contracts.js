@@ -5,6 +5,7 @@ export const GameEvents = Object.freeze({
 	// ── Client → Server ──────────────────────────────────────────────────────
 	/** client -> server | payload: none                   | Host starts the game */
 	START: "game:start",
+	VIEW_PLAYER: "game:view-player",
 	/** client -> server | payload: { cardId }             | Pick a card in hunting phase */
 	HUNT_PICK: "game:hunt-pick",
 	/** client -> server | payload: { cardId }             | Sell a board card for stones */
@@ -68,6 +69,8 @@ export const RoomEvents = Object.freeze({
 	LEAVE: "room:leave",
 	/** client -> server | payload: RoomUpdatePayload  | Update room settings (host only, waiting status only) */
 	UPDATE: "room:update",
+	SET_ROLE: "room:set-role",
+	SPECTATING_DISABLED: "room:spectating-disabled",
 	/** client -> server | payload: none               | Player is ready */
 	READY: "room:ready",
 	/** server -> client | payload: RoomJoinedPayload  | Sent to all room sockets when any player joins */
