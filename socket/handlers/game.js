@@ -641,6 +641,7 @@ export function handleEndTurn(io, socket) {
 
 		// Advance to next player, auto-skipping those with no resolvable active effects
 		const n = gs.players.length;
+		const skippedPlayers = [];
 		let roundDone = false;
 		for (let i = 0; i < n; i++) {
 			const next = (gs.activePlayerIndex + 1) % n;
@@ -649,7 +650,9 @@ export function handleEndTurn(io, socket) {
 				roundDone = true;
 				break;
 			}
-			if (hasResolvableActiveEffect(gs, gs.players[next])) break;
+			const nextPlayer = gs.players[next];
+			if (hasResolvableActiveEffect(gs, nextPlayer)) break;
+			skippedPlayers.push({ userId: nextPlayer.userId, username: nextPlayer.username });
 		}
 
 		if (roundDone) {
@@ -657,7 +660,8 @@ export function handleEndTurn(io, socket) {
 		} else {
 			broadcastDelta(io, gs);
 		}
-		io.to(gs.roomId).emit(GameEvents.ACTION, endTurnAction);
+		// The UI ends resolution turns automatically once the player has no effects left.
+		io.to(gs.roomId).emit(GameEvents.ACTION, { ...endTurnAction, automatic: true, skippedPlayers });
 		return;
 	}
 

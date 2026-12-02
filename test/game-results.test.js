@@ -49,6 +49,10 @@ test("finished results are delivered at game end, not replayed in the waiting ro
 		const finalStates = events.filter(({ event }) => event === GameEvents.STATE);
 		assert.equal(finalStates.length, 2);
 		assert.ok(finalStates.every(({ payload }) => payload.phase === "finished"));
+		const endTurnEvent = events.find(({ event }) => event === GameEvents.ACTION)?.payload;
+		assert.equal(endTurnEvent?.userId, "host");
+		assert.equal(endTurnEvent?.automatic, true);
+		assert.deepEqual(endTurnEvent?.skippedPlayers, [{ userId: "guest", username: "guest" }]);
 
 		const assertWaitingSnapshot = (socket) => {
 			events.length = 0;
