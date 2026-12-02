@@ -1,3 +1,4 @@
+import { broadcastGameState } from "../broadcast.js";
 import { runTransaction } from "./transactions.js";
 import { getTransaction } from "../store/transactions.js";
 /**
@@ -15,7 +16,6 @@ import {
 	getGame,
 	deleteGame,
 	getPlayer,
-	toClientState,
 	summonCard,
 	discardFromArea,
 	earnStones,
@@ -43,21 +43,11 @@ import {
 // ─── Broadcast helpers ─────────────────────────────────────────────────────
 
 /**
- * Broadcast full personalized game state to each player in the room.
- */
-function broadcastState(io, gs) {
-	for (const p of gs.players) {
-		const state = toClientState(gs, p.userId);
-		io.to(p.socketId).emit(GameEvents.STATE, state);
-	}
-}
-
-/**
  * Broadcast state delta (same personalized logic but tagged as delta).
  * Here we just send the full personalized state for simplicity.
  */
 function broadcastDelta(io, gs) {
-	broadcastState(io, gs);
+	broadcastGameState(io, gs);
 }
 
 function gameError(socket, message) {
@@ -102,8 +92,9 @@ export function handleGameStart(io, socket) {
 		}
 	});
 	const gs = createGame(room.id, room.players);
+	for (const spectator of room.spectators) spectator.viewedPlayerId = gs.players[gs.firstPlayerIndex]?.userId;
 
-	broadcastState(io, gs);
+	broadcastGameState(io, gs);
 	io.to(room.id).emit(RoomEvents.UPDATED, { roomDetail: toRoomDetail(room) });
 	io.to("lobby").emit(LobbyEvents.ROOM_UPDATED, toRoomInfo(room));
 	io.to(room.id).emit(GameEvents.ACTION, {
@@ -650,6 +641,7 @@ export function handleEndTurn(io, socket) {
 
 		// Advance to next player, auto-skipping those with no resolvable active effects
 		const n = gs.players.length;
+		const skippedPlayers = [];
 		let roundDone = false;
 		for (let i = 0; i < n; i++) {
 			const next = (gs.activePlayerIndex + 1) % n;
@@ -658,7 +650,9 @@ export function handleEndTurn(io, socket) {
 				roundDone = true;
 				break;
 			}
-			if (hasResolvableActiveEffect(gs, gs.players[next])) break;
+			const nextPlayer = gs.players[next];
+			if (hasResolvableActiveEffect(gs, nextPlayer)) break;
+			skippedPlayers.push({ userId: nextPlayer.userId, username: nextPlayer.username });
 		}
 
 		if (roundDone) {
@@ -666,7 +660,8 @@ export function handleEndTurn(io, socket) {
 		} else {
 			broadcastDelta(io, gs);
 		}
-		io.to(gs.roomId).emit(GameEvents.ACTION, endTurnAction);
+		// The UI ends resolution turns automatically once the player has no effects left.
+		io.to(gs.roomId).emit(GameEvents.ACTION, { ...endTurnAction, automatic: true, skippedPlayers });
 		return;
 	}
 
@@ -683,7 +678,7 @@ function endRound(io, gs) {
 		deleteGame(gs.roomId);
 		// Deliver final standings once to current players. Waiting-room state
 		// requests must not replay this completed game after a join or reconnect.
-		broadcastState(io, gs);
+		broadcastGameState(io, gs);
 		if (room) {
 			io.to(room.id).emit(RoomEvents.UPDATED, { roomDetail: toRoomDetail(room) });
 			io.to("lobby").emit(LobbyEvents.ROOM_UPDATED, toRoomInfo(room));
@@ -693,7 +688,7 @@ function endRound(io, gs) {
 	}
 	// Start next round
 	startRound(gs);
-	broadcastState(io, gs);
+	broadcastGameState(io, gs);
 	console.log(`[game] Room ${gs.roomId} — round ${gs.round} started`);
 }
 

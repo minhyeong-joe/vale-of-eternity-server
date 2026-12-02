@@ -15,7 +15,7 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "dev": "nodemon --legacy-watch index.js",
+    "dev": "node --watch --watch-preserve-output index.js",
     "start": "node index.js"
   },
   "dependencies": {

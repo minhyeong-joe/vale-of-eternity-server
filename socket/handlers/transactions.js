@@ -1,3 +1,4 @@
+import { broadcastGameState } from "../broadcast.js";
 import { GameEvents } from "../contracts.js";
 import { getRoomBySocketId } from "../store/rooms.js";
 import { getGame, toClientState } from "../store/game.js";
@@ -76,7 +77,7 @@ export function runTransaction(io, socket, payload, action, responding = false) 
 	for (const key of Object.keys(game)) delete game[key];
 	Object.assign(game, transaction.draft);
 	clearTransaction(room.id);
-	for (const player of game.players) io.to(player.socketId).emit(GameEvents.STATE, toClientState(game, player.userId));
+	broadcastGameState(io, game);
 	for (const { target, data } of transaction.actions) io.to(target).emit(GameEvents.ACTION, data);
 }
 

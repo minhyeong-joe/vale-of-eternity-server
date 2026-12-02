@@ -1,3 +1,4 @@
+import { spectatorState } from "./broadcast.js";
 import { withGameEventLogging } from "./logging.js";
 import jwt from "jsonwebtoken";
 import { handleCancelAction } from "./handlers/transactions.js";
@@ -7,6 +8,7 @@ import {
 	handleRoomJoin,
 	handleRoomLeave,
 	handleRoomReady,
+	handleRoomRole,
 	handleRoomUpdate,
 	removeRoomMember,
 } from "./handlers/room.js";
@@ -17,6 +19,7 @@ import {
 	updatePlayerSocketId,
 	setPlayerConnected,
 	toRoomDetail,
+	roomMembers,
 } from "./store/rooms.js";
 import { scheduleDisconnect, cancelDisconnect } from "./store/sessions.js";
 import { LobbyEvents, RoomEvents, GameEvents } from "./contracts.js";
@@ -85,15 +88,21 @@ export function registerSocketHandlers(io) {
 		socket.on(RoomEvents.UPDATE, (payload) =>
 			handleRoomUpdate(io, socket, payload),
 		);
+		socket.on(RoomEvents.SET_ROLE, (payload) => handleRoomRole(io, socket, payload));
 		socket.on(RoomEvents.READY, () => {
 			handleRoomReady(io, socket);
 		});
 
 		// All game requests are logged after their synchronous handlers finish.
-		const onGame = (event, handler) => socket.on(event,
-			withGameEventLogging(event, socket, (requestSocket, payload) =>
-				handler(io, requestSocket, payload)));
-		onGame(GameEvents.START, handleGameStart);
+		const onGame = (event, handler, spectatorAllowed = false) => socket.on(event,
+			withGameEventLogging(event, socket, (requestSocket, payload) => {
+				const room = getRoomBySocketId(socket.id);
+				if (!spectatorAllowed && room?.spectators.some((member) => member.socketId === socket.id)) {
+					return requestSocket.emit(GameEvents.ERROR, { message: "Spectators cannot take game actions." });
+				}
+				return handler(io, requestSocket, payload);
+			}));
+		onGame(GameEvents.START, handleGameStart, true);
 		onGame(GameEvents.HUNT_PICK, handleHuntPick);
 		onGame(GameEvents.SELL, handleSell);
 		onGame(GameEvents.TAME, handleTame);
@@ -119,6 +128,16 @@ export function registerSocketHandlers(io) {
 			acknowledge({ ok: true, roomDetail: toRoomDetail(room) });
 		});
 
+		socket.on(GameEvents.VIEW_PLAYER, (payload) => {
+			const room = getRoomBySocketId(socket.id);
+			if (!room || room.id !== payload?.roomId) return;
+			const member = room.spectators.find((spectator) => spectator.socketId === socket.id);
+			const game = getGame(room.id);
+			if (!member || !game?.players.some((player) => player.userId === payload.playerId)) return;
+			member.viewedPlayerId = payload.playerId;
+			socket.emit(GameEvents.STATE, spectatorState(game, member));
+		});
+
 		onGame(GameEvents.REQUEST_STATE, (io, socket, payload) => {
 			const roomId = payload?.roomId;
 			const room = restoreRoom(io, socket, roomId, false);
@@ -130,9 +149,10 @@ export function registerSocketHandlers(io) {
 			socket.emit(RoomEvents.JOINED, { roomDetail: toRoomDetail(room) });
 			const game = getGame(room.id);
 			if (game) {
-				socket.emit(GameEvents.STATE, toClientState(game, userId));
+				const member = room.spectators.find((spectator) => spectator.socketId === socket.id);
+				socket.emit(GameEvents.STATE, member ? spectatorState(game, member) : toClientState(game, userId));
 			}
-		});
+		}, true);
 
 		socket.on("disconnect", (reason) => {
 			console.log(
@@ -150,7 +170,9 @@ export function registerSocketHandlers(io) {
 			setPlayerConnected(roomId, userId, false);
 
 			// Tell the remaining room members so they can show a UI indicator
-			io.to(roomId).emit(RoomEvents.PLAYER_RECONNECTING, { userId, username });
+			if (room.players.some((player) => player.socketId === socketId)) {
+				io.to(roomId).emit(RoomEvents.PLAYER_RECONNECTING, { userId, username });
+			}
 
 			console.log(
 				`[socket] Grace period started for userId: ${userId} in room: ${roomId}`,
@@ -158,7 +180,7 @@ export function registerSocketHandlers(io) {
 
 			scheduleDisconnect(userId, roomId, socketId, () => {
 				const currentRoom = getRoomBySocketId(socketId);
-				const player = currentRoom?.players.find((p) => p.userId === userId);
+				const player = currentRoom && roomMembers(currentRoom).find((p) => p.userId === userId);
 				if (currentRoom?.id !== roomId || !player || player.isConnected) return;
 				removeRoomMember(io, roomId, socketId, userId, username);
 			});
@@ -171,7 +193,7 @@ function restoreRoom(io, socket, roomId, allowTakeover) {
 	const room = getRoomByUserId(userId);
 	if (!room || (roomId !== undefined && room.id !== roomId)) return null;
 
-	const player = room.players.find((p) => p.userId === userId);
+	const player = roomMembers(room).find((p) => p.userId === userId);
 	if (player.socketId !== socket.id) {
 		if (player.isConnected && !allowTakeover) return null;
 		const previousSocketId = player.socketId;

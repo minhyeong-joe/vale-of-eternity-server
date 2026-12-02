@@ -2,6 +2,7 @@ import {
 	createRoom,
 	getRoom,
 	addPlayer,
+	addSpectator,
 	removePlayer,
 	updateRoom,
 	toRoomInfo,
@@ -40,7 +41,7 @@ function rejectExistingRoom(socket, acknowledge) {
  */
 export function handleRoomCreate(io, socket, payload, acknowledge) {
 	if (rejectExistingRoom(socket, acknowledge)) return;
-	const { name, pace, isPrivate, password, maxPlayers } = payload ?? {};
+	const { name, pace, isPrivate, password, maxPlayers, allowSpectators } = payload ?? {};
 	const { userId, username } = socket.data;
 
 	if (typeof name !== "string" || !name.trim()) {
@@ -56,6 +57,7 @@ export function handleRoomCreate(io, socket, payload, acknowledge) {
 		isPrivate,
 		password,
 		maxPlayers,
+		allowSpectators,
 	});
 
 	if (!room) return;
@@ -87,13 +89,13 @@ export function handleRoomJoin(io, socket, payload, acknowledge) {
 			message: "Room not found",
 		});
 	}
-	if (room.status !== "waiting") {
+	if (room.status !== "waiting" && !room.allowSpectators) {
 		return reply(socket, acknowledge, RoomEvents.ERROR, {
 			code: "GAME_IN_PROGRESS",
 			message: "Game already started",
 		});
 	}
-	if (room.players.length >= room.maxPlayers) {
+	if (room.players.length >= room.maxPlayers && !room.allowSpectators) {
 		return reply(socket, acknowledge, RoomEvents.ERROR, {
 			code: "ROOM_FULL",
 			message: "Room is full",
@@ -106,7 +108,8 @@ export function handleRoomJoin(io, socket, payload, acknowledge) {
 		});
 	}
 
-	const result = addPlayer(roomId, socket.id, userId, username);
+	const join = room.status === "waiting" && room.players.length < room.maxPlayers ? addPlayer : addSpectator;
+	const result = join(roomId, socket.id, userId, username);
 	if (!result) {
 		return reply(socket, acknowledge, RoomEvents.ERROR, {
 			code: "JOIN_FAILED",
@@ -143,7 +146,7 @@ export function handleRoomLeave(io, socket, payload, acknowledge) {
 }
 
 export function removeRoomMember(io, roomId, socketId, userId, username) {
-	const { room, deleted } = removePlayer(roomId, socketId);
+	const { room, deleted, wasPlayer } = removePlayer(roomId, socketId);
 	if (!room) return;
 	cancelDisconnect(userId, roomId, socketId);
 
@@ -154,7 +157,7 @@ export function removeRoomMember(io, roomId, socketId, userId, username) {
 	}
 
 	const game = getGame(roomId);
-	if (game) {
+	if (game && wasPlayer) {
 		deleteGame(roomId);
 		room.status = "waiting";
 		io.to(roomId).emit(GameEvents.ENDED, { reason: "player_left", username, roomId });
@@ -172,7 +175,7 @@ export function removeRoomMember(io, roomId, socketId, userId, username) {
  * @param {import("../contracts.js").RoomUpdatePayload} payload
  */
 export function handleRoomUpdate(io, socket, payload) {
-	const { roomId, name, pace, isPrivate, maxPlayers, password } = payload;
+	const { roomId, name, pace, isPrivate, maxPlayers, password, allowSpectators, confirmRemoveSpectators } = payload ?? {};
 	const { userId, username } = socket.data;
 
 	const room = getRoom(roomId);
@@ -201,6 +204,25 @@ export function handleRoomUpdate(io, socket, payload) {
 		});
 	}
 
+	if (allowSpectators === false && room.spectators.length) {
+		if (room.spectators.some((member) => member.userId === userId)) {
+			return socket.emit(RoomEvents.ERROR, { code: "HOST_MUST_PLAY", message: "Switch to Play before disabling spectators." });
+		}
+		if (confirmRemoveSpectators !== true) {
+			return socket.emit(RoomEvents.ERROR, { code: "CONFIRM_REMOVE_SPECTATORS", message: "Confirm removal of all spectators." });
+		}
+		for (const spectator of room.spectators) {
+			cancelDisconnect(spectator.userId, roomId, spectator.socketId);
+			const guest = io.sockets.sockets.get(spectator.socketId);
+			if (guest) {
+				guest.leave(roomId);
+				guest.join("lobby");
+				guest.emit(RoomEvents.SPECTATING_DISABLED, { roomId });
+			}
+		}
+		room.spectators = [];
+	}
+
 	const clampedMaxPlayers =
 		maxPlayers !== undefined
 			? Math.min(Math.max(Number(maxPlayers), 2), 4)
@@ -211,6 +233,7 @@ export function handleRoomUpdate(io, socket, payload) {
 		pace,
 		isPrivate,
 		maxPlayers: clampedMaxPlayers,
+		allowSpectators,
 		password,
 	});
 
@@ -249,4 +272,26 @@ export function handleRoomReady(io, socket) {
 	console.log(
 		`[room] ${username} (userId: ${userId}) toggled ready in room: ${room.id}`,
 	);
+}
+
+export function handleRoomRole(io, socket, payload) {
+	const room = getRoomBySocketId(socket.id);
+	if (!room || room.id !== payload?.roomId || room.status !== "waiting") return;
+	const { role } = payload;
+	if (role !== "player" && role !== "spectator") return;
+	const from = role === "player" ? room.spectators : room.players;
+	const index = from.findIndex((member) => member.socketId === socket.id);
+	if (index === -1) return;
+	if (role === "player" && room.players.length >= room.maxPlayers) {
+		return socket.emit(RoomEvents.ERROR, { code: "ROOM_FULL", message: "No player seats are available." });
+	}
+	if (role === "spectator" && !room.allowSpectators) return;
+	const [member] = from.splice(index, 1);
+	if (role === "player") {
+		room.players.push({ ...member, viewedPlayerId: undefined, isReady: room.hostUserId === member.userId });
+	} else {
+		room.spectators.push({ ...member, isReady: undefined });
+	}
+	io.to(room.id).emit(RoomEvents.UPDATED, { roomDetail: toRoomDetail(room) });
+	io.to("lobby").emit(LobbyEvents.ROOM_UPDATED, toRoomInfo(room));
 }
