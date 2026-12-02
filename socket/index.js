@@ -1,3 +1,4 @@
+import { withGameEventLogging } from "./logging.js";
 import jwt from "jsonwebtoken";
 import { handleCancelAction } from "./handlers/transactions.js";
 
@@ -61,6 +62,7 @@ export function registerSocketHandlers(io) {
 			`[socket] connected: ${socket.id} userId: ${userId} username: ${username}`,
 		);
 		socket.onAny((event, ...args) => {
+			if (event.startsWith("game:")) return;
 			console.log(
 				"EVENT:",
 				event,
@@ -87,27 +89,20 @@ export function registerSocketHandlers(io) {
 			handleRoomReady(io, socket);
 		});
 
-		// Game events
-		socket.on(GameEvents.START, () => handleGameStart(io, socket));
-		socket.on(GameEvents.HUNT_PICK, (payload) =>
-			handleHuntPick(io, socket, payload),
-		);
-		socket.on(GameEvents.SELL, (payload) => handleSell(io, socket, payload));
-		socket.on(GameEvents.TAME, (payload) => handleTame(io, socket, payload));
-		socket.on(GameEvents.SUMMON, (payload) =>
-			handleSummon(io, socket, payload),
-		);
-		socket.on(GameEvents.REMOVE, (payload) =>
-			handleRemove(io, socket, payload),
-		);
-		socket.on(GameEvents.ACTIVATE, (payload) =>
-			handleActivate(io, socket, payload),
-		);
-		socket.on(GameEvents.RESPOND, (payload) =>
-			handleRespond(io, socket, payload),
-		);
-		socket.on(GameEvents.CANCEL, (payload) => handleCancelAction(io, socket, payload));
-		socket.on(GameEvents.END_TURN, () => handleEndTurn(io, socket));
+		// All game requests are logged after their synchronous handlers finish.
+		const onGame = (event, handler) => socket.on(event,
+			withGameEventLogging(event, socket, (requestSocket, payload) =>
+				handler(io, requestSocket, payload)));
+		onGame(GameEvents.START, handleGameStart);
+		onGame(GameEvents.HUNT_PICK, handleHuntPick);
+		onGame(GameEvents.SELL, handleSell);
+		onGame(GameEvents.TAME, handleTame);
+		onGame(GameEvents.SUMMON, handleSummon);
+		onGame(GameEvents.REMOVE, handleRemove);
+		onGame(GameEvents.ACTIVATE, handleActivate);
+		onGame(GameEvents.RESPOND, handleRespond);
+		onGame(GameEvents.CANCEL, handleCancelAction);
+		onGame(GameEvents.END_TURN, handleEndTurn);
 
 		socket.on(RoomEvents.RESUME, (payload, acknowledge) => {
 			if (typeof acknowledge !== "function") return;
@@ -124,7 +119,7 @@ export function registerSocketHandlers(io) {
 			acknowledge({ ok: true, roomDetail: toRoomDetail(room) });
 		});
 
-		socket.on(GameEvents.REQUEST_STATE, (payload) => {
+		onGame(GameEvents.REQUEST_STATE, (io, socket, payload) => {
 			const roomId = payload?.roomId;
 			const room = restoreRoom(io, socket, roomId, false);
 			if (!room) {
