@@ -44,6 +44,8 @@ export function createRoom(
 		maxPlayers: Math.min(Math.max(Number(maxPlayers) || 4, 2), 4),
 		status: "waiting",
 		allowSpectators: allowSpectators === true,
+		chatEntries: [],
+		chatRateLimits: new Map(),
 		spectators: [],
 		players: [
 			{
@@ -52,6 +54,7 @@ export function createRoom(
 				username,
 				isConnected: true,
 				isReady: true,
+				chatStartIndex: 0,
 			},
 		],
 	};
@@ -76,7 +79,7 @@ export function roomMembers(room) {
 export function addSpectator(roomId, socketId, userId, username) {
 	const room = rooms.get(roomId);
 	if (!room?.allowSpectators || getRoomByUserId(userId)) return null;
-	room.spectators.push({ socketId, userId, username, isConnected: true });
+	room.spectators.push({ socketId, userId, username, isConnected: true, chatStartIndex: room.chatEntries.length });
 	return { room };
 }
 
@@ -100,6 +103,7 @@ export function addPlayer(roomId, socketId, userId, username) {
 		username,
 		isConnected: true,
 		isReady: false,
+		chatStartIndex: room.chatEntries.length,
 	});
 	return { room };
 }
