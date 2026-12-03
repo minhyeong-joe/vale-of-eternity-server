@@ -14,6 +14,7 @@ import {
 import { LobbyEvents, RoomEvents, GameEvents } from "../contracts.js";
 import { getGame, deleteGame } from "../store/game.js";
 import { cancelDisconnect } from "../store/sessions.js";
+import { publishChatEntry } from "./chat.js";
 
 function reply(socket, acknowledge, event, payload) {
 	if (typeof acknowledge === "function") {
@@ -63,6 +64,7 @@ export function handleRoomCreate(io, socket, payload, acknowledge) {
 	if (!room) return;
 	socket.leave("lobby");
 	socket.join(room.id);
+	publishChatEntry(io, room, socket.data, { kind: "join" });
 
 	reply(socket, acknowledge, RoomEvents.JOINED, { roomDetail: toRoomDetail(room) });
 	io.to("lobby").emit(LobbyEvents.ROOM_ADDED, toRoomInfo(room));
@@ -119,6 +121,7 @@ export function handleRoomJoin(io, socket, payload, acknowledge) {
 
 	socket.leave("lobby");
 	socket.join(roomId);
+	publishChatEntry(io, room, socket.data, { kind: "join" });
 
 	const joined = { roomDetail: toRoomDetail(room) };
 	socket.to(roomId).emit(RoomEvents.JOINED, joined);
@@ -156,6 +159,7 @@ export function removeRoomMember(io, roomId, socketId, userId, username) {
 		return;
 	}
 
+	publishChatEntry(io, room, { userId, username }, { kind: "leave" });
 	const game = getGame(roomId);
 	if (game && wasPlayer) {
 		deleteGame(roomId);
@@ -211,7 +215,8 @@ export function handleRoomUpdate(io, socket, payload) {
 		if (confirmRemoveSpectators !== true) {
 			return socket.emit(RoomEvents.ERROR, { code: "CONFIRM_REMOVE_SPECTATORS", message: "Confirm removal of all spectators." });
 		}
-		for (const spectator of room.spectators) {
+		const removedSpectators = room.spectators;
+		for (const spectator of removedSpectators) {
 			cancelDisconnect(spectator.userId, roomId, spectator.socketId);
 			const guest = io.sockets.sockets.get(spectator.socketId);
 			if (guest) {
@@ -221,6 +226,9 @@ export function handleRoomUpdate(io, socket, payload) {
 			}
 		}
 		room.spectators = [];
+		for (const spectator of removedSpectators) {
+			publishChatEntry(io, room, spectator, { kind: "leave" });
+		}
 	}
 
 	const clampedMaxPlayers =
@@ -266,6 +274,8 @@ export function handleRoomReady(io, socket) {
 		});
 	}
 
+	const player = room.players.find((member) => member.userId === userId);
+	publishChatEntry(io, room, player, { kind: "ready", isReady: player.isReady });
 	io.to(room.id).emit(RoomEvents.UPDATED, { roomDetail: toRoomDetail(room) });
 	io.to("lobby").emit(LobbyEvents.ROOM_UPDATED, toRoomInfo(room));
 
@@ -292,6 +302,7 @@ export function handleRoomRole(io, socket, payload) {
 	} else {
 		room.spectators.push({ ...member, isReady: undefined });
 	}
+	publishChatEntry(io, room, member, { kind: "role", role });
 	io.to(room.id).emit(RoomEvents.UPDATED, { roomDetail: toRoomDetail(room) });
 	io.to("lobby").emit(LobbyEvents.ROOM_UPDATED, toRoomInfo(room));
 }

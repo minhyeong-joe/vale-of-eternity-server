@@ -59,6 +59,12 @@ export const LobbyEvents = Object.freeze({
 
 // ─── Room Events ───────────────────────────────────────────────────────────
 
+export const ChatEvents = Object.freeze({
+	HISTORY: "chat:history",
+	SEND: "chat:send",
+	ENTRY: "chat:entry",
+});
+
 /** @readonly */
 export const RoomEvents = Object.freeze({
 	/** client -> server | payload: RoomCreatePayload  | Create a new room */

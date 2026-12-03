@@ -13,6 +13,7 @@ import {
 	removeRoomMember,
 } from "./handlers/room.js";
 import { handleLobbyRooms } from "./handlers/lobby.js";
+import { handleChatHistory, handleChatSend } from "./handlers/chat.js";
 import {
 	getRoomBySocketId,
 	getRoomByUserId,
@@ -22,7 +23,7 @@ import {
 	roomMembers,
 } from "./store/rooms.js";
 import { scheduleDisconnect, cancelDisconnect } from "./store/sessions.js";
-import { LobbyEvents, RoomEvents, GameEvents } from "./contracts.js";
+import { ChatEvents, LobbyEvents, RoomEvents, GameEvents } from "./contracts.js";
 import {
 	handleGameStart,
 	handleHuntPick,
@@ -65,7 +66,7 @@ export function registerSocketHandlers(io) {
 			`[socket] connected: ${socket.id} userId: ${userId} username: ${username}`,
 		);
 		socket.onAny((event, ...args) => {
-			if (event.startsWith("game:")) return;
+			if (event.startsWith("game:") || event.startsWith("chat:")) return;
 			console.log(
 				"EVENT:",
 				event,
@@ -92,6 +93,14 @@ export function registerSocketHandlers(io) {
 		socket.on(RoomEvents.READY, () => {
 			handleRoomReady(io, socket);
 		});
+		socket.on(ChatEvents.HISTORY, (payload, acknowledge) => {
+			if (typeof acknowledge !== "function") return;
+			const room = typeof payload?.roomId === "string"
+				? restoreRoom(io, socket, payload.roomId, false)
+				: null;
+			handleChatHistory(room, socket, acknowledge);
+		});
+		socket.on(ChatEvents.SEND, (payload, acknowledge) => handleChatSend(io, socket, payload, acknowledge));
 
 		// All game requests are logged after their synchronous handlers finish.
 		const onGame = (event, handler, spectatorAllowed = false) => socket.on(event,
