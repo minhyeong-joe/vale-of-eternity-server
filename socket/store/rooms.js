@@ -7,6 +7,8 @@ import { randomUUID } from "crypto";
  *   name:         string,
  *   hostSocketId: string,
  *   pace:         'chill' | 'slow' | 'fast',
+ *   firstPlayerMode: 'rotating' | 'randomized',
+ *   lastRotatingStartIndex: number,
  *   isPrivate:    boolean,
  *   password:     string | null,
  *   maxPlayers:   number,
@@ -22,13 +24,13 @@ const rooms = new Map();
  * @param {string} hostSocketId
  * @param {string} userId
  * @param {string} username
- * @param {{ name: string, pace?: string, isPrivate?: boolean, password?: string, maxPlayers?: number }} options
+ * @param {import("../contracts.js").RoomCreatePayload} options
  */
 export function createRoom(
 	hostSocketId,
 	userId,
 	username,
-	{ name, pace, isPrivate, password, maxPlayers, allowSpectators },
+	{ name, pace, firstPlayerMode, isPrivate, password, maxPlayers, allowSpectators },
 ) {
 	if (getRoomByUserId(userId)) return null;
 	const id = randomUUID();
@@ -39,6 +41,8 @@ export function createRoom(
 		hostUserId: userId,
 		hostUsername: username,
 		pace: pace ?? "chill",
+		firstPlayerMode: firstPlayerMode === "randomized" ? "randomized" : "rotating",
+		lastRotatingStartIndex: -1,
 		isPrivate: isPrivate ?? false,
 		password: password ?? null,
 		maxPlayers: Math.min(Math.max(Number(maxPlayers) || 4, 2), 4),
@@ -146,12 +150,12 @@ export function removePlayer(roomId, socketId) {
  * Updates room settings. Applies only the fields that are explicitly provided.
  * Validation (host check, game status, maxPlayers bounds) is the caller's responsibility.
  * @param {string} roomId
- * @param {{ name?: string, pace?: string, isPrivate?: boolean, maxPlayers?: number, password?: string|null }} updates
+ * @param {Omit<import("../contracts.js").RoomUpdatePayload, "roomId">} updates
  * @returns {object|null}
  */
 export function updateRoom(
 	roomId,
-	{ name, pace, isPrivate, maxPlayers, password, allowSpectators },
+	{ name, pace, firstPlayerMode, isPrivate, maxPlayers, password, allowSpectators },
 ) {
 	const room = rooms.get(roomId);
 	if (!room) return null;
@@ -159,6 +163,9 @@ export function updateRoom(
 	if (typeof allowSpectators === "boolean") room.allowSpectators = allowSpectators;
 	if (name !== undefined) room.name = name;
 	if (pace !== undefined) room.pace = pace;
+	if (firstPlayerMode === "rotating" || firstPlayerMode === "randomized") {
+		room.firstPlayerMode = firstPlayerMode;
+	}
 	if (isPrivate !== undefined) room.isPrivate = isPrivate;
 	if (maxPlayers !== undefined) room.maxPlayers = maxPlayers;
 	if (password !== undefined) room.password = password ?? null;
@@ -186,6 +193,7 @@ export function toRoomInfo(room) {
 		hostUserId: room.hostUserId,
 		hostUsername: room.hostUsername,
 		pace: room.pace,
+		firstPlayerMode: room.firstPlayerMode ?? "rotating",
 		isPrivate: room.isPrivate,
 		maxPlayers: room.maxPlayers,
 		currentPlayers: room.players.length,
