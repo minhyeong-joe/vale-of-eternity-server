@@ -42,7 +42,7 @@ function rejectExistingRoom(socket, acknowledge) {
  */
 export function handleRoomCreate(io, socket, payload, acknowledge) {
 	if (rejectExistingRoom(socket, acknowledge)) return;
-	const { name, pace, isPrivate, password, maxPlayers, allowSpectators } = payload ?? {};
+	const { name, pace, firstPlayerMode, isPrivate, password, maxPlayers, allowSpectators } = payload ?? {};
 	const { userId, username } = socket.data;
 
 	if (typeof name !== "string" || !name.trim()) {
@@ -55,6 +55,7 @@ export function handleRoomCreate(io, socket, payload, acknowledge) {
 	const room = createRoom(socket.id, userId, username, {
 		name: name.trim(),
 		pace,
+		firstPlayerMode,
 		isPrivate,
 		password,
 		maxPlayers,
@@ -179,7 +180,7 @@ export function removeRoomMember(io, roomId, socketId, userId, username) {
  * @param {import("../contracts.js").RoomUpdatePayload} payload
  */
 export function handleRoomUpdate(io, socket, payload) {
-	const { roomId, name, pace, isPrivate, maxPlayers, password, allowSpectators, confirmRemoveSpectators } = payload ?? {};
+	const { roomId, name, pace, firstPlayerMode, isPrivate, maxPlayers, password, allowSpectators, confirmRemoveSpectators } = payload ?? {};
 	const { userId, username } = socket.data;
 
 	const room = getRoom(roomId);
@@ -239,6 +240,7 @@ export function handleRoomUpdate(io, socket, payload) {
 	updateRoom(roomId, {
 		name: name?.trim(),
 		pace,
+		firstPlayerMode,
 		isPrivate,
 		maxPlayers: clampedMaxPlayers,
 		allowSpectators,

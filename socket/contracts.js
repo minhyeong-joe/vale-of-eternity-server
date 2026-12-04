@@ -99,6 +99,7 @@ export const RoomEvents = Object.freeze({
 
 /**
  * @typedef {'chill' | 'slow' | 'fast'} RoomPace
+ * @typedef {'rotating' | 'randomized'} FirstPlayerMode
  * @typedef {'waiting' | 'in-progress'} RoomStatus
  */
 
@@ -109,6 +110,7 @@ export const RoomEvents = Object.freeze({
  * @property {string}     hostUserId
  * @property {string}     hostUsername
  * @property {RoomPace}   pace
+ * @property {FirstPlayerMode} firstPlayerMode
  * @property {boolean}    isPrivate
  * @property {number}     maxPlayers
  * @property {number}     currentPlayers
@@ -131,8 +133,10 @@ export const RoomEvents = Object.freeze({
  * @typedef {object} RoomCreatePayload
  * @property {string}    name
  * @property {RoomPace}  [pace]
+ * @property {FirstPlayerMode} [firstPlayerMode]
  * @property {boolean}   [isPrivate]
  * @property {number}    [maxPlayers]
+ * @property {boolean}   [allowSpectators]
  * @property {string}    [password]
  */
 
@@ -152,8 +156,11 @@ export const RoomEvents = Object.freeze({
  * @property {string}         roomId
  * @property {string}         [name]
  * @property {RoomPace}       [pace]
+ * @property {FirstPlayerMode} [firstPlayerMode]
  * @property {boolean}        [isPrivate]
  * @property {number}         [maxPlayers]
+ * @property {boolean}        [allowSpectators]
+ * @property {boolean}        [confirmRemoveSpectators]
  * @property {string|null}    [password]   - null clears the password
  */
 

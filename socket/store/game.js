@@ -62,12 +62,16 @@ function shuffle(arr) {
  * Create a fresh game state for a room.
  * @param {string} roomId
  * @param {Array<{ userId: string, socketId: string, username: string }>} players
+ * @param {{ startIndex?: number, randomized?: boolean }} [order]
  * @returns {object} GameState
  */
-export function createGame(roomId, players) {
+export function createGame(roomId, players, { startIndex = 0, randomized = false } = {}) {
 	const deck = shuffle(FULL_DECK);
+	const orderedPlayers = randomized
+		? shuffle(players)
+		: [...players.slice(startIndex), ...players.slice(0, startIndex)];
 
-	const gamePlayers = players.map((p, i) => ({
+	const gamePlayers = orderedPlayers.map((p, i) => ({
 		userId: p.userId,
 		socketId: p.socketId,
 		username: p.username,
